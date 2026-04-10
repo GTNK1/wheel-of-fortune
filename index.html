@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>גלגל מזלlocalStorage</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    direction: rtl;
+    text-align: center;
+    padding: 30px;
+    background: linear-gradient(135deg, #f6d365, #fda085);
+    color: #333;
+  }
+  h1 {
+    margin-bottom: 10px;
+  }
+  textarea {
+    width: 80%;
+    height: 60px;
+    border-radius: 8px;
+    border: 1px solid #ccc;
+    padding: 8px;
+    font-size: 16px;
+  }
+  button {
+    margin-top: 10px;
+    background-color: #ff6b81;
+    color: white;
+    border: none;
+    padding: 10px 20px;
+    font-size: 18px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: transform 0.2s;
+  }
+  button:hover {
+    transform: scale(1.05);
+  }
+  canvas {
+    margin-top: 30px;
+    border: 5px solid #fff;
+    border-radius: 50%;
+    background: #fff;
+  }
+  #result {
+    margin-top: 20px;
+    font-size: 22px;
+    font-weight: bold;
+    min-height: 30px;
+  }
+  #history {
+    margin-top: 30px;
+    max-width: 90%;
+    margin-left: auto;
+    margin-right: auto;
+    text-align: right;
+    background: #fff8f8;
+    border-radius: 8px;
+    padding: 15px;
+    box-shadow: 0 0 10px #e5b1b1;
+  }
+  #history h2 {
+    margin-top: 0;
+  }
+  #historyList {
+    max-height: 250px;
+    overflow-y: auto;
+    text-align: right;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    direction: rtl;
+    font-size: 14px;
+  }
+  th, td {
+    border: 1px solid #ddd;
+    padding: 6px 10px;
+  }
+  th {
+    background-color: #f2b8b8;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  td {
+    background-color: #fff0f0;
+  }
+  #csvInput {
+    display: none;
+  }
+  .history-buttons {
+    margin-top: 10px;
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+  }
+</style>
+</head>
+<body>
+<h1>🎡גלגל מזל🎡</h1>
+<p>הכנס את האפשרויות שלך, מופרדות בפסיקים:</p>
+<textarea id="optionsInput" placeholder="למשל: שוקולד, חיבוק, פרס סודי"></textarea><br />
+<button id="spinBtn">סובב!</button>
+<canvas id="wheelCanvas" width="300" height="300"></canvas>
+<div id="result"></div>
+
+<div id="history">
+  <h2>היסטוריית סיבובים</h2>
+  <div id="historyList">
+    <table>
+      <thead>
+        <tr>
+          <th>תאריך</th>
+          <th>התוצאה</th>
+          <th>כל האפשרויות</th>
+        </tr>
+      </thead>
+      <tbody>
+      </tbody>
+    </table>
+  </div>
+  <div class="history-buttons">
+    <button id="downloadCsvBtn">הורד CSV</button>
+    <button id="uploadCsvBtn">ייבא CSV</button>
+    <input type="file" id="csvInput" accept=".csv,text/csv" />
+  </div>
+</div>
+
+<script>
+  const canvas = document.getElementById("wheelCanvas");
+  const ctx = canvas.getContext("2d");
+  const radius = canvas.width / 2;
+  const spinBtn = document.getElementById("spinBtn");
+  const resultDiv = document.getElementById("result");
+
+  const historyTableBody = document.querySelector("#historyList tbody");
+  const downloadCsvBtn = document.getElementById("downloadCsvBtn");
+  const uploadCsvBtn = document.getElementById("uploadCsvBtn");
+  const csvInput = document.getElementById("csvInput");
+
+  let options = [];
+  let optionsRaw = ""; // המחרוזת המקורית שהוקלדה
+  let angle = 0; // הזווית הנוכחית בגלגל (ברדיאנים)
+  let spinning = false;
+  let history = [];
+
+  // שמירת ההיסטוריה ב-localStorage
+  function saveHistory() {
+    localStorage.setItem('wheelHistory', JSON.stringify(history));
+  }
+
+  // טעינת ההיסטוריה מ-localStorage
+  function loadHistory() {
+    const stored = localStorage.getItem('wheelHistory');
+    if (stored) {
+      try {
+        history = JSON.parse(stored);
+      } catch(e) {
+        history = [];
+      }
+    } else {
+      history = [];
+    }
+    renderHistory();
+  }
+
+  function renderHistory() {
+    historyTableBody.innerHTML = '';
+    if (history.length === 0) {
+      historyTableBody.innerHTML = '<tr><td colspan="3" style="text-align:center;">לא קיימות תוצאות</td></tr>';
+      return;
+    }
+    for (const entry of history) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${entry.date}</td>
+        <td>${entry.result}</td>
+        <td>${entry.allOptions}</td>
+      `;
+      historyTableBody.appendChild(tr);
+    }
+  }
+
+  function addToHistory(result, optionsString) {
+    const now = new Date();
+    const entry = {
+      date: now.toLocaleString('he-IL', {dateStyle: 'short', timeStyle: 'medium'}),
+      result,
+      allOptions: optionsString
+    };
+    history.unshift(entry);
+    if(history.length > 100) history.pop(); // הגבלה ל-100 פריטים בלבד
+    saveHistory();
+    renderHistory();
+  }
+
+  // פונקציה להורדת CSV
+  function downloadCSV() {
+    if(history.length === 0) {
+      alert("אין היסטוריה להורדה");
+      return;
+    }
+    let csvContent = "data:text/csv;charset=utf-8,\uFEFF"; // BOM ל-UTF8
+    csvContent += "תאריך,תוצאה,כל האפשרויות\n";
+    history.forEach(entry => {
+      csvContent += `"${entry.date}","${entry.result}","${entry.allOptions}"\n`;
+    });
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", "wheel_history.csv");
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  // פונקציה לייבוא CSV פשוט
+  function importCSV(text) {
+    const lines = text.trim().split('\n');
+    if(lines.length < 2) {
+      alert("קובץ CSV ריק או לא תקין");
+      return;
+    }
+    const newEntries = [];
+    for(let i = 1; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if(!line) continue;
+      const regex = /^"(.*?)","(.*?)","(.*?)"$/;
+      const match = line.match(regex);
+      if(match && match.length === 4) {
+        newEntries.push({date: match[1], result: match[2], allOptions: match[3]});
+      } else {
+        const parts = line.split(',');
+        if(parts.length >= 3) {
+          newEntries.push({
+            date: parts[0],
+            result: parts[1],
+            allOptions: parts.slice(2).join(',')
+          });
+        }
+      }
+    }
+    for (const entry of newEntries) {
+      if(!history.find(h => h.date === entry.date && h.result === entry.result && h.allOptions === entry.allOptions)) {
+        history.push(entry);
+      }
+    }
+    saveHistory();
+    renderHistory();
+    alert("ייבוא היסטוריה הסתיים בהצלחה");
+  }
+
+  // ציור וסיבוב גלגל
+  function getColor(index, total) {
+    const hue = (index / total) * 360;
+    return `hsl(${hue}, 80%, 65%)`;
+  }
+
+  function drawWheel(options, angle) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (options.length === 0) return;
+
+    const stepAngle = (2 * Math.PI) / options.length;
+
+    for (let i = 0; i < options.length; i++) {
+      const startAngle = angle + i * stepAngle;
+      const endAngle = startAngle + stepAngle;
+
+      ctx.beginPath();
+      ctx.moveTo(radius, radius);
+      ctx.arc(radius, radius, radius, startAngle, endAngle);
+      ctx.closePath();
+      ctx.fillStyle = getColor(i, options.length);
+      ctx.fill();
+      ctx.stroke();
+
+      // טקסט על הפלח
+      ctx.save();
+      ctx.translate(radius, radius);
+      ctx.rotate(startAngle + stepAngle / 2);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#000";
+      ctx.font = "14px Arial";
+      ctx.fillText(options[i], radius - 10, 5);
+      ctx.restore();
+    }
+
+    // חץ למעלה
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.moveTo(radius, radius - radius - 10);
+    ctx.lineTo(radius - 10, radius - radius + 10);
+    ctx.lineTo(radius + 10, radius - radius + 10);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // easing דרמטי לאיטיות בסוף
+  function easeOutExpo(t) {
+    return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+  }
+
+  // שמירת הטקסט בכל שינוי בתיבת הטקסט
+  document.getElementById("optionsInput").addEventListener("input", () => {
+    optionsRaw = document.getElementById("optionsInput").value;
+    options = optionsRaw.split(",").map(opt => opt.trim()).filter(opt => opt);
+    angle = 0;
+    resultDiv.textContent = "";
+    drawWheel(options, angle);
+    localStorage.setItem('wheelOptionsRaw', optionsRaw);
+  });
+
+  // טעינת אפשרויות והיסטוריה מ-localStorage ברענון
+  window.addEventListener('load', () => {
+    const savedOptions = localStorage.getItem('wheelOptionsRaw');
+    if (savedOptions) {
+      document.getElementById('optionsInput').value = savedOptions;
+      optionsRaw = savedOptions;
+      options = savedOptions.split(",").map(opt => opt.trim()).filter(opt => opt);
+      drawWheel(options, angle);
+    }
+    loadHistory();
+  });
+
+  function spinWheel() {
+    if (spinning) return;
+    if (options.length < 2) {
+      alert("אנא הזן לפחות שתי אפשרויות");
+      return;
+    }
+    spinning = true;
+    resultDiv.textContent = "";
+
+    const stepAngle = (2 * Math.PI) / options.length;
+    const selectedIndex = Math.floor(Math.random() * options.length);
+    const fullSpins = 5;
+    const arrowAngle = (3 * Math.PI) / 2;
+    const randomOffset = (Math.random() - 0.5) * stepAngle;
+    const stopAngle = (2 * Math.PI * fullSpins) + arrowAngle - (selectedIndex * stepAngle + stepAngle / 2) + randomOffset;
+
+    const frames = 300;
+    let frame = 0;
+    const startAngle = angle % (2 * Math.PI);
+    let deltaAngle = stopAngle - startAngle;
+    if (deltaAngle < 0) {
+      deltaAngle += 2 * Math.PI;
+    }
+
+    function animate() {
+      if (frame <= frames) {
+        const progress = frame / frames;
+        const easedProgress = easeOutExpo(progress);
+        angle = startAngle + deltaAngle * easedProgress;
+        drawWheel(options, angle);
+        frame++;
+        requestAnimationFrame(animate);
+      } else {
+        spinning = false;
+        angle = angle % (2 * Math.PI);
+        const result = options[selectedIndex];
+        resultDiv.textContent = "התוצאה: " + result;
+        addToHistory(result, optionsRaw);
+      }
+    }
+    animate();
+  }
+
+  spinBtn.addEventListener("click", spinWheel);
+
+  downloadCsvBtn.addEventListener("click", downloadCSV);
+
+  uploadCsvBtn.addEventListener("click", () => {
+    csvInput.click();
+  });
+
+  csvInput.addEventListener("change", e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(ev) {
+      importCSV(ev.target.result);
+    };
+    reader.readAsText(file);
+    csvInput.value = null;
+  });
+</script>
+</body>
+</html>
